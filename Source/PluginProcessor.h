@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Parameters.h"
+#include "DSP/BypassDelay.h"
 #include "DSP/InputStage.h"
 #include "DSP/Preamp.h"
 #include "DSP/Gate.h"
@@ -21,6 +22,7 @@ public:
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -65,6 +67,7 @@ private:
     InputStage inputStage;
     Preamp preamp;
     Equalizer equalizer;
+    BypassDelay hostBypassDelay;
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> outputGain { 1.0f }, autoGain { 1.0f };
     juce::AudioBuffer<float> monoScratch;

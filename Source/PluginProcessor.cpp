@@ -29,6 +29,7 @@ void ChannelStripProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     equalizer.prepare (sampleRate);
     compressor.prepare (sampleRate);
     limiter.prepare (sampleRate, numCh);
+    hostBypassDelay.prepare (numCh, preamp.getMaxLatencySamples() + limiter.getLatencySamples());
     inputLoudness.prepare (sampleRate);
     outputLoudness.prepare (sampleRate);
 
@@ -44,9 +45,10 @@ void ChannelStripProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
 
 void ChannelStripProcessor::updateLatency()
 {
-    // Constant latency: oversampling filter + limiter look-ahead (always reported,
-    // so toggling the limiter does not shift timing in the host).
-    setLatencySamples (juce::roundToInt (preamp.getLatencySamples()) + limiter.getLatencySamples());
+    // Constant latency: oversampling filter + limiter look-ahead. Both modules, and the
+    // host bypass, delay the audio by the same amount when off, so toggling them does not
+    // shift timing in the host.
+    setLatencySamples (preamp.getLatencySamples() + limiter.getLatencySamples());
 }
 
 void ChannelStripProcessor::updateParameters()
@@ -98,6 +100,7 @@ void ChannelStripProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         buffer.clear (ch, 0, n);
 
     updateParameters();
+    hostBypassDelay.push (buffer);
 
     // Input metering (pre-processing)
     inputPeakDb.store (juce::Decibels::gainToDecibels (buffer.getMagnitude (0, n), -120.0f));
@@ -105,7 +108,7 @@ void ChannelStripProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
 
     inputStage.process (buffer);
 
-    if (getBool (preOn))  preamp.process (buffer);
+    preamp.process (buffer, getBool (preOn));
 
     if (getBool (gateOn)) gate.process (buffer);
     else                  { gate.meterGr.store (0.0f); }
@@ -143,8 +146,7 @@ void ChannelStripProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     if (autoGain.isSmoothing() || std::abs (autoGainDb) > 0.001f)
         autoGain.applyGain (buffer, n);
 
-    if (limiterOn) limiter.process (buffer);
-    else           { limiter.meterGr.store (0.0f); }
+    limiter.process (buffer, limiterOn);
 
     // Output gain applied before the limiter's ceiling would defeat it, so it comes after
     // and can only be used to trim the final level.
@@ -164,6 +166,14 @@ void ChannelStripProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         mono[i] = s / (float) chs;
     }
     analyzerFifo.push (mono, n);
+}
+
+void ChannelStripProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
+        buffer.clear (ch, 0, buffer.getNumSamples());
+
+    hostBypassDelay.process (buffer, getLatencySamples());
 }
 
 //==============================================================================
