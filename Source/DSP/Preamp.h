@@ -2,6 +2,7 @@
 
 #include <juce_dsp/juce_dsp.h>
 #include "Biquad.h"
+#include "BypassDelay.h"
 
 /** Saturating preamp with several analogue-inspired models and oversampling. */
 class Preamp
@@ -61,6 +62,7 @@ public:
                 juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
             oversamplers[(size_t) i]->initProcessing ((size_t) maxBlockSize);
         }
+        bypassDelay.prepare (numChannels, getMaxLatencySamples());
         drive.reset (sampleRate, 0.05);
         color.reset (sampleRate, 0.05);
         out.reset (sampleRate, 0.02);
@@ -88,9 +90,18 @@ public:
         }
     }
 
-    float getLatencySamples() const
+    /** Latency of the selected oversampler, also applied while the preamp is bypassed. */
+    int getLatencySamples() const
     {
-        return osIndex > 0 ? oversamplers[(size_t) osIndex - 1]->getLatencyInSamples() : 0.0f;
+        return osIndex > 0 ? juce::roundToInt (oversamplers[(size_t) osIndex - 1]->getLatencyInSamples()) : 0;
+    }
+
+    int getMaxLatencySamples() const
+    {
+        int latency = 0;
+        for (auto& o : oversamplers)
+            if (o) latency = juce::jmax (latency, juce::roundToInt (o->getLatencyInSamples()));
+        return latency;
     }
 
     void setParams (int modelIndex, float drivePct, float colorPct, float outDb)
@@ -116,8 +127,16 @@ public:
         }
     }
 
-    void process (juce::AudioBuffer<float>& buffer)
+    /** When not active the audio is only delayed, so the latency never changes. */
+    void process (juce::AudioBuffer<float>& buffer, bool active)
     {
+        if (! active)
+        {
+            bypassDelay.process (buffer, getLatencySamples());
+            return;
+        }
+        bypassDelay.push (buffer);
+
         const int numCh = juce::jmin (2, buffer.getNumChannels());
         const int n = buffer.getNumSamples();
 
@@ -169,9 +188,6 @@ public:
         }
     }
 
-    /** Fixed latency so the plugin reports a stable value: always the latency of
-        the currently selected oversampler, rounded. */
-
 private:
     double fs = 44100.0;
     std::array<std::unique_ptr<juce::dsp::Oversampling<float>>, 3> oversamplers;
@@ -180,4 +196,5 @@ private:
     juce::SmoothedValue<float> drive { 0.0f }, color { 0.0f };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> out { 1.0f };
     Biquad<2> dcBlock, tilt;
+    BypassDelay bypassDelay;
 };

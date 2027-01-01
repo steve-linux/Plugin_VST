@@ -38,7 +38,9 @@ public:
         relCoeff = std::exp (-1.0f / (juce::jmax (releaseMs, 0.1f) * 0.001f * (float) fs));
     }
 
-    void process (juce::AudioBuffer<float>& buffer)
+    /** When not active the audio is only delayed by the look-ahead, so the latency never
+        changes. Detection keeps running so the ceiling holds as soon as it is re-enabled. */
+    void process (juce::AudioBuffer<float>& buffer, bool active)
     {
         const int chs = juce::jmin (numCh, buffer.getNumChannels(), 2);
         const int n = buffer.getNumSamples();
@@ -69,14 +71,14 @@ public:
                 float& d = delay[(size_t) (ch * L + pos)];
                 const float delayed = d;
                 d = buffer.getSample (ch, i);
-                buffer.setSample (ch, i, juce::jlimit (-ceiling, ceiling, delayed * g));
+                buffer.setSample (ch, i, active ? juce::jlimit (-ceiling, ceiling, delayed * g) : delayed);
             }
 
             pos = (pos + 1) % L;
             maxGr = juce::jmin (maxGr, juce::Decibels::gainToDecibels (g, -60.0f));
         }
 
-        meterGr.store (maxGr);
+        meterGr.store (active ? maxGr : 0.0f);
     }
 
     std::atomic<float> meterGr { 0.0f };
